@@ -628,8 +628,21 @@ export default function App() {
       setActiveTab('agenda');
     } catch (error: any) { 
       const msg = error.message.toLowerCase();
-      const isOverloaded = msg.includes('503') || msg.includes('overloaded') || msg.includes('demand');
-      alert(`Generation failed: ${isOverloaded ? "AI capacity reached. I am retrying with a stable backup... please wait 10 seconds." : error.message}`); 
+      const isCapacityError = msg.includes('503') || msg.includes('429') || msg.includes('overloaded') || msg.includes('quota') || msg.includes('rate limit') || msg.includes('capacity');
+      const isRetrying = msg.includes('retry') || msg.includes('backup');
+      
+      let userMessage: string;
+      if (isRetrying) {
+        // This is the "stable backup" retry message - don't show it as an error
+        userMessage = error.message;
+      } else if (isCapacityError) {
+        // Show the actual error details from the API response
+        userMessage = `AI capacity issue. Details: ${error.message}`;
+      } else {
+        userMessage = `Generation failed: ${error.message}`;
+      }
+      
+      alert(userMessage); 
     }
     finally { setIsGenerating(false); }
   };
