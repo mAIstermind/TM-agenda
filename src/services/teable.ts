@@ -8,6 +8,72 @@ import { MeetingRole } from '../types';
 const TABLE_ID = (import.meta as any).env.VITE_TEABLE_TABLE_ID || "tblDuv3Ddyl8DNHojBL";
 const MEMBERS_TABLE_ID = (import.meta as any).env.VITE_TEABLE_MEMBERS_TABLE_ID || "tblDYLMQO3BfzVZftsz";
 
+/**
+ * Teable rejects the WHOLE PATCH with 404 field.key_not_found if a single field
+ * name is unknown, which silently discards every other field in the same request.
+ * Every outgoing payload is filtered against these lists so one bad key can never
+ * take a save down with it.
+ */
+const ROSTER_FIELDS = new Set([
+  'Role', 'Name', 'Status', 'Date', 'Duration', 'Project', 'Pathway', 'Level',
+  'Project_Number', 'Speech_Title', 'Theme', 'Word_of_the_Day', 'Word_Meaning',
+  'Word_Example', 'Assignment Notes', 'Meeting', 'Outcome', 'Member', 'Slot Order',
+  'Completed', 'Actual Minutes', 'Readiness', 'Member Status', 'Member Pathway',
+  'Member Level', 'Latest Speech Number', 'Confirmed Value',
+]);
+
+const MEMBER_FIELDS = new Set([
+  'Name', 'Email', 'Status', 'Committee_Role', 'Current_Pathway', 'Current_Level',
+  'Latest_Speech_Number', 'Available for Roles', 'Member Notes', 'Meeting_Roster',
+]);
+
+function sanitizeFields(fields: Record<string, any>, allowed: Set<string>, label: string) {
+  const clean: Record<string, any> = {};
+  const dropped: string[] = [];
+  for (const [key, value] of Object.entries(fields)) {
+    if (value === undefined) continue;
+    if (allowed.has(key)) clean[key] = value;
+    else dropped.push(key);
+  }
+  if (dropped.length) {
+    console.warn(`[teable] ${label}: dropped unknown field(s) -> ${dropped.join(', ')}`);
+  }
+  return clean;
+}
+
+/**
+ * Meeting-level data (session number, announcements, generated agenda) has no
+ * column of its own in Meeting_Roster. It is stored as a JSON envelope in the
+ * existing, otherwise-unused "Assignment Notes" field on the Toastmaster row.
+ */
+const META_FIELD = 'Assignment Notes';
+
+export interface MeetingMeta {
+  v: 1;
+  session: string;
+  announcements: string;
+  agenda: string;
+  legacy?: string;
+}
+
+const EMPTY_META: MeetingMeta = { v: 1, session: '', announcements: '', agenda: '' };
+
+export function parseMeetingMeta(raw?: string): MeetingMeta {
+  if (!raw) return { ...EMPTY_META };
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && parsed.v === 1) return { ...EMPTY_META, ...parsed };
+  } catch {
+    // Field held free text before this app owned it; keep it rather than destroy it.
+    return { ...EMPTY_META, legacy: raw };
+  }
+  return { ...EMPTY_META, legacy: raw };
+}
+
+function serializeMeetingMeta(meta: MeetingMeta): string {
+  return JSON.stringify({ ...meta, v: 1 });
+}
+
 async function teableFetch(path: string, method: string, body?: any): Promise<any> {
   try {
     const response = await fetch(`/api/teable-proxy?cb=${Date.now()}`, {
@@ -64,6 +130,7 @@ export async function fetchMeetingRoster(): Promise<MeetingRole[]> {
     const data = await (response as Response).json();
     const records = (data.records || []).map((record: any) => {
       const f = record.fields || {};
+      const meta = parseMeetingMeta(f[META_FIELD]);
       return {
         id: record.id,
         role: f.Role || f.role || 'Unassigned Role',
@@ -83,9 +150,10 @@ export async function fetchMeetingRoster(): Promise<MeetingRole[]> {
         wotd: f.Word_of_the_Day || f["Word of the Day"] || '',
         meaning: f.Word_Meaning || f["Word Meaning"] || '',
         example: f.Word_Example || f["Word Example"] || '',
-        agenda_json: f.Agenda_JSON || f.agenda_json || '',
-        sessionNum: f.Session || f.session || f.SessionNum || '',
-        announcements: f.Announcements || f.announcements || ''
+        agenda_json: meta.agenda || '',
+        sessionNum: meta.session || '',
+        announcements: meta.announcements || '',
+        assignment_notes: f[META_FIELD] || ''
       };
     });
 
@@ -146,79 +214,75 @@ export async function updateMeetingRole(recordId: string, name: string | undefin
   };
 
   if (isMember) {
-    // Members Table Schema: ["Name", "Committee Role", "Status", "Pathway", "Level"]
-    if (extraFields.Committee_Role || extraFields.role || extraFields.Role) {
-      fields["Committee Role"] = extraFields.Committee_Role || extraFields.role || extraFields.Role;
-    }
-    const p = extraFields.Pathway || extraFields.pathway || extraFields.Current_Pathway;
-    if (p !== undefined) fields.Pathway = p;
-    
-    const l = extraFields.Level || extraFields.level || extraFields.Current_Level;
-    if (l !== undefined) fields.Level = toNum(l);
+    // Members schema: Name, Email, Status, Committee_Role, Current_Pathway,
+    // Current_Level, Latest_Speech_Number, Available for Roles, Member Notes, Meeting_Roster
+    const cr = extraFields.Committee_Role ?? extraFields.role ?? extraFields.Role;
+    if (cr !== undefined) fields.Committee_Role = cr;
 
-    const st = extraFields.Speech_Title || extraFields.latestSpeechTitle || extraFields.speech_title;
-    if (st !== undefined) fields["Speech Title"] = st;
-    
-    const pn = extraFields.Project_Number || extraFields.latestSpeechNumber || extraFields.project_number;
-    if (pn !== undefined) fields["Project Number"] = toNum(pn);
-    
-    const dur = extraFields.Duration || extraFields.duration || extraFields.latestSpeechDuration;
-    if (dur !== undefined) fields.Duration = dur;
+    const p = extraFields.Current_Pathway ?? extraFields.Pathway ?? extraFields.pathway;
+    if (p !== undefined) fields.Current_Pathway = p;
+
+    const l = extraFields.Current_Level ?? extraFields.Level ?? extraFields.level;
+    if (l !== undefined) fields.Current_Level = toNum(l);
+
+    const pn = extraFields.Latest_Speech_Number ?? extraFields.Project_Number ?? extraFields.latestSpeechNumber ?? extraFields.project_number;
+    if (pn !== undefined) fields.Latest_Speech_Number = toNum(pn);
+
+    // Speech_Title / Duration have no column on Members, so they are not sent.
   } else {
-    // Roster Table Schema: ["Role", "Name", "Status", "Speech Title", "Pathway", "Level", "Project Number", "Theme", "Word of the Day", etc]
-    if (extraFields.Role) fields.Role = extraFields.Role;
-    
-    const st = extraFields.Speech_Title || extraFields.latestSpeechTitle || extraFields.speech_title;
-    if (st !== undefined) fields["Speech Title"] = st;
-    
-    const p = extraFields.Pathway || extraFields.pathway || extraFields.Current_Pathway;
-    if (p !== undefined) fields.Pathway = p;
-    
-    const l = extraFields.Level || extraFields.level || extraFields.Current_Level;
-    if (l !== undefined) fields.Level = toNum(l);
-    
-    const pn = extraFields.Project_Number || extraFields.latestSpeechNumber || extraFields.project_number;
-    if (pn !== undefined) fields["Project Number"] = toNum(pn);
+    // Meeting_Roster schema uses underscores: Speech_Title, Project_Number,
+    // Word_of_the_Day, Word_Meaning, Word_Example, "Assignment Notes".
+    if (extraFields.Role !== undefined) fields.Role = extraFields.Role;
 
-    const dur = extraFields.Duration || extraFields.duration;
+    const st = extraFields.Speech_Title ?? extraFields.latestSpeechTitle ?? extraFields.speech_title;
+    if (st !== undefined) fields.Speech_Title = st;
+
+    const p = extraFields.Pathway ?? extraFields.pathway;
+    if (p !== undefined) fields.Pathway = p;
+
+    const l = extraFields.Level ?? extraFields.level;
+    if (l !== undefined) fields.Level = toNum(l);
+
+    const pn = extraFields.Project_Number ?? extraFields.latestSpeechNumber ?? extraFields.project_number;
+    if (pn !== undefined) fields.Project_Number = toNum(pn);
+
+    const dur = extraFields.Duration ?? extraFields.duration;
     if (dur !== undefined) fields.Duration = dur;
 
-    const intro = extraFields.Intro_Duration || extraFields.intro_duration;
-    if (intro !== undefined) fields["Intro_Duration"] = intro;
-
-    const report = extraFields.Report_Duration || extraFields.report_duration;
-    if (report !== undefined) fields["Report_Duration"] = report;
-
-    const theme = extraFields.Theme || extraFields.theme;
+    const theme = extraFields.Theme ?? extraFields.theme;
     if (theme !== undefined) fields.Theme = theme;
-    
-    const wotd = extraFields.Word_of_the_Day || extraFields.wotd;
-    if (wotd !== undefined) fields["Word of the Day"] = wotd;
-    
-    const meaning = extraFields.Word_Meaning || extraFields.meaning;
-    if (meaning !== undefined) fields["Word Meaning"] = meaning;
-    
-    const example = extraFields.Word_Example || extraFields.example;
-    if (example !== undefined) fields["Word Example"] = example;
 
-    const date = extraFields.Date || extraFields.date;
+    const wotd = extraFields.Word_of_the_Day ?? extraFields.wotd;
+    if (wotd !== undefined) fields.Word_of_the_Day = wotd;
+
+    const meaning = extraFields.Word_Meaning ?? extraFields.meaning;
+    if (meaning !== undefined) fields.Word_Meaning = meaning;
+
+    const example = extraFields.Word_Example ?? extraFields.example;
+    if (example !== undefined) fields.Word_Example = example;
+
+    const date = extraFields.Date ?? extraFields.date;
     if (date !== undefined) fields.Date = date;
 
-    const session = extraFields.Session || extraFields.session || extraFields.sessionNum;
-    if (session !== undefined) fields.Session = session;
+    const notes = extraFields[META_FIELD] ?? extraFields.assignment_notes;
+    if (notes !== undefined) fields[META_FIELD] = notes;
 
-    const announcements = extraFields.Announcements || extraFields.announcements;
-    if (announcements !== undefined) fields.Announcements = announcements;
+    // Session / Announcements / Agenda_JSON / Intro_Duration / Report_Duration
+    // have no columns in Meeting_Roster. They live in the Assignment Notes
+    // envelope (see saveMeetingMeta) instead of breaking the whole PATCH.
+  }
 
-    const agendaJson = extraFields.Agenda_JSON || extraFields.agenda_json;
-    if (agendaJson !== undefined) fields.Agenda_JSON = agendaJson;
+  const clean = sanitizeFields(fields, isMember ? MEMBER_FIELDS : ROSTER_FIELDS, isMember ? 'members' : 'roster');
+  if (Object.keys(clean).length === 0) {
+    // Nothing writable was requested; do not send an empty PATCH.
+    return true;
   }
 
 
   try {
     // Teable standard PATCH for multiple records (atomic)
     const response = await teableFetch(`/table/${targetTableId}/record`, 'PATCH', { 
-      records: [{ id: recordId, fields }],
+      records: [{ id: recordId, fields: clean }],
       fieldKeyType: 'name', // Force display names
       typecast: true // Auto-convert types
     });
@@ -226,15 +290,23 @@ export async function updateMeetingRole(recordId: string, name: string | undefin
     // If bulk update fails with 404, try individual record update
     if (!response.ok && response.status === 404) {
       const response2 = await teableFetch(`/table/${targetTableId}/record/${recordId}`, 'PATCH', { 
-        fields,
+        fields: clean,
         fieldKeyType: 'name',
         typecast: true
       });
+      if (!response2?.ok) {
+        const detail = await (response2 as any)?.json?.().catch?.(() => null);
+        console.error('[teable] role update failed', recordId, Object.keys(clean), detail);
+      }
       return !!response2?.ok;
     }
     
+    if (!response?.ok) {
+      const detail = await (response as any)?.json?.().catch?.(() => null);
+      console.error('[teable] role update failed', recordId, Object.keys(clean), detail);
+    }
     return !!response?.ok;
-  } catch (error) { return false; }
+  } catch (error) { console.error('[teable] role update exception', error); return false; }
 }
 
 export async function unassignRole(recordId: string): Promise<boolean> {
@@ -247,10 +319,34 @@ export async function unassignRole(recordId: string): Promise<boolean> {
     Pathway: '',
     Level: '',
     Project_Number: '',
-    Duration: '',
-    Intro_Duration: '',
-    Report_Duration: ''
+    Duration: ''
   });
+}
+
+/** Read the current envelope straight from Teable so concurrent saves merge instead of clobbering. */
+async function readEnvelope(recordId: string, fallbackRaw?: string): Promise<MeetingMeta> {
+  try {
+    const response = await teableFetch(`/table/${TABLE_ID}/record/${recordId}`, 'GET');
+    if (response?.ok) {
+      const record = await (response as Response).json();
+      return parseMeetingMeta(record?.fields?.[META_FIELD]);
+    }
+  } catch (error) {
+    console.warn('[teable] could not re-read envelope, using in-memory copy', error);
+  }
+  return parseMeetingMeta(fallbackRaw);
+}
+
+/** Merge a patch into the meeting envelope stored on the Toastmaster row. */
+export async function saveMeetingMeta(roster: MeetingRole[], partial: Partial<MeetingMeta>): Promise<boolean> {
+  const tmod = roster.find(r => r.role.toLowerCase().includes('toastmaster'));
+  if (!tmod) {
+    console.error('[teable] saveMeetingMeta: no Toastmaster role in roster');
+    return false;
+  }
+  const current = await readEnvelope(tmod.id, (tmod as any).assignment_notes);
+  const next: MeetingMeta = { ...current, ...partial, v: 1 };
+  return updateMeetingRole(tmod.id, undefined, { [META_FIELD]: serializeMeetingMeta(next) });
 }
 
 export async function updateMeetingDetails(roster: MeetingRole[], details: any): Promise<boolean> {
@@ -260,32 +356,34 @@ export async function updateMeetingDetails(roster: MeetingRole[], details: any):
   const promises: Promise<boolean>[] = [];
   
   if (tmod) {
-    promises.push(updateMeetingRole(tmod.id, tmod.name, { 
+    // Theme and Date are real columns; session + announcements go in the envelope.
+    promises.push(updateMeetingRole(tmod.id, undefined, { 
       Theme: details.theme,
-      Date: details.date,
-      Session: details.sessionNum,
-      Announcements: details.announcements
+      Date: details.date
+    }));
+    promises.push(saveMeetingMeta(roster, {
+      session: details.sessionNum ?? '',
+      announcements: details.announcements ?? ''
     }));
   }
   if (gram) {
-    promises.push(updateMeetingRole(gram.id, gram.name, {
+    promises.push(updateMeetingRole(gram.id, undefined, {
       Word_of_the_Day: details.word,
       Word_Meaning: details.meaning,
       Word_Example: details.example
     }));
   }
   
-  if (promises.length === 0) return true;
+  if (promises.length === 0) {
+    console.error('[teable] updateMeetingDetails: no Toastmaster or Grammarian role in roster');
+    return false;
+  }
   const results = await Promise.all(promises);
   return results.every(res => res === true);
 }
 
 export async function saveAgendaJSON(roster: MeetingRole[], agendaJsonStr: string): Promise<boolean> {
-  const tmod = roster.find(r => r.role.toLowerCase().includes('toastmaster'));
-  if (tmod) {
-    return await updateMeetingRole(tmod.id, tmod.name, { Agenda_JSON: agendaJsonStr });
-  }
-  return false;
+  return saveMeetingMeta(roster, { agenda: agendaJsonStr });
 }
 
 export async function updateRoleTitle(recordId: string, newTitle: string): Promise<boolean> {
@@ -295,7 +393,7 @@ export async function updateRoleTitle(recordId: string, newTitle: string): Promi
 export async function addMember(name: string, role: string = 'Member'): Promise<boolean> {
   try {
     const response = await teableFetch(`/table/${MEMBERS_TABLE_ID}/record`, 'POST', {
-      records: [{ fields: { Name: name, "Committee Role": role, Status: 'Active' } }],
+      records: [{ fields: { Name: name, Committee_Role: role, Status: 'Active' } }],
       typecast: true
     });
     return response.ok;

@@ -192,6 +192,35 @@ export default function App() {
   const [showAssistant, setShowAssistant] = useState(true);
   const [isLiveView, setIsLiveView] = useState(false);
   const [showChecklistModal, setShowChecklistModal] = useState(false);
+
+  // Inline agenda-cell edits fire per keystroke; coalesce them into one save so the
+  // read-merge-write envelope cannot race with itself.
+  const agendaSaveTimer = React.useRef<number | null>(null);
+  const detailsSaveTimer = React.useRef<number | null>(null);
+  const scheduleAgendaSave = (rosterForSave: MeetingRole[], segments: AgendaSegment[]) => {
+    if (agendaSaveTimer.current) window.clearTimeout(agendaSaveTimer.current);
+    agendaSaveTimer.current = window.setTimeout(async () => {
+      const ok = await saveAgendaJSON(rosterForSave, JSON.stringify(segments));
+      if (!ok) console.error('[agenda] autosave to Teable failed');
+    }, 700);
+  };
+  // Header fields edited inside the agenda view must persist too, not just update state.
+  const scheduleDetailsSave = (overrides: Record<string, string>) => {
+    if (detailsSaveTimer.current) window.clearTimeout(detailsSaveTimer.current);
+    detailsSaveTimer.current = window.setTimeout(async () => {
+      const details = {
+        theme: overrides.theme ?? theme,
+        date: overrides.date ?? meetingDate,
+        sessionNum: overrides.sessionNum ?? sessionNum,
+        announcements: overrides.announcements ?? announcements,
+        word: overrides.word ?? wordOfTheDay,
+        meaning: overrides.meaning ?? wordMeaning,
+        example: overrides.example ?? wordExample
+      };
+      const ok = await updateMeetingDetails(roster, details);
+      if (!ok) console.error('[details] autosave to Teable failed');
+    }, 700);
+  };
   
   // Modals state
   const [modalType, setModalType] = useState<'claim' | 'add-role' | 'edit-role' | 'add-member' | 'edit-member' | null>(null);
@@ -624,7 +653,8 @@ export default function App() {
         wordExample
       });
       setAgendaDraft(segments);
-      await saveAgendaJSON(enrichedRoster, JSON.stringify(segments));
+      const saved = await saveAgendaJSON(enrichedRoster, JSON.stringify(segments));
+      if (!saved) alert("Agenda generated, but it was NOT saved to Teable — it will disappear on refresh. Check the connection and save again.");
       setActiveTab('agenda');
     } catch (error: any) { 
       const msg = error.message.toLowerCase();
@@ -653,7 +683,8 @@ export default function App() {
     try {
       const next = await editAgendaWithAI(agenda, chatInput);
       setAgendaDraft(next);
-      await saveAgendaJSON(roster, JSON.stringify(next));
+      const saved = await saveAgendaJSON(roster, JSON.stringify(next));
+      if (!saved) alert("AI edit applied on screen but NOT saved to Teable — it will disappear on refresh.");
       setChatInput('');
     } catch (err: any) { alert("AI Edit failed: " + err.message); }
     finally { setIsChatting(false); }
@@ -935,13 +966,14 @@ export default function App() {
                         const next = [...agenda]; 
                         (next[idx] as any)[field] = val; 
                         setAgendaDraft(next); 
-                        saveAgendaJSON(roster, JSON.stringify(next));
+                        scheduleAgendaSave(roster, next);
                       }}
                       onEditDetail={(field, val) => {
                         if (field === 'theme') setTheme(val); if (field === 'sessionNum') setSessionNum(val);
                         if (field === 'date') setMeetingDate(val); if (field === 'announcements') setAnnouncements(val);
                         if (field === 'word') setWordOfTheDay(val); if (field === 'meaning') setWordMeaning(val);
                         if (field === 'example') setWordExample(val);
+                        scheduleDetailsSave({ [field]: val });
                       }}
                     />
                   </div>
