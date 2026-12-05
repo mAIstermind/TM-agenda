@@ -18,9 +18,11 @@ const ALIASES: Record<string, string> = {
   'vice president membership': 'VP Membership',
   'vppr': 'VP Public Relations',
   'vp pr': 'VP Public Relations',
+  'vp public relations': 'VP Public Relations',
+  'vp public relation': 'VP Public Relations',
   'vp of public relations': 'VP Public Relations',
   'vice president public relations': 'VP Public Relations',
-  'vp public relation': 'VP Public Relations',
+  'club president': 'President',
 };
 
 /** Preferred display order for the standard club slate; unknown roles sort after it. */
