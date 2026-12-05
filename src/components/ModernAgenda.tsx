@@ -1,6 +1,7 @@
 import React from 'react';
 import { AgendaSegment } from '../services/gemini';
 import { MeetingDetails, Member } from '../types';
+import { getCommitteeOfficers } from '../services/officers';
 import logo from '../assets/tm-logos.png';
 
 interface ModernAgendaProps {
@@ -11,46 +12,8 @@ interface ModernAgendaProps {
 }
 
 export const ModernAgenda: React.FC<ModernAgendaProps> = ({ segments, details, wotd, members }) => {
-  // Extract officers
-  const roles = [
-    'President', 
-    'VP Education', 
-    'VP Membership', 
-    'VP Public Relations', 
-    'Secretary', 
-    'Treasurer', 
-    'Sergeant at Arms'
-  ];
-  
-  const hasOfficerRole = (memberRoleStr: string, officerRole: string): boolean => {
-    const normalizedMemberRoles = memberRoleStr
-      .toLowerCase()
-      .split(/[\/&+,]|\band\b/)
-      .map(r => r.trim());
-
-    const normOfficer = officerRole.toLowerCase();
-
-    return normalizedMemberRoles.some(r => {
-      if (normOfficer === 'sergeant at arms') {
-        return r === 'sergeant at arms' || r === 'saa';
-      }
-      if (normOfficer === 'vp education') {
-        return r === 'vp education' || r === 'vpe';
-      }
-      if (normOfficer === 'vp membership') {
-        return r === 'vp membership' || r === 'vpm';
-      }
-      if (normOfficer === 'vp public relations') {
-        return r === 'vp public relations' || r === 'vppr' || r === 'vp pr';
-      }
-      return r === normOfficer || r.includes(normOfficer);
-    });
-  };
-
-  const officers = roles.map(role => ({
-    role,
-    name: members.find(m => hasOfficerRole(m.committeeRole || '', role))?.name || '---'
-  }));
+  // Officer panel is derived from the member list; no fixed slate, no names in code.
+  const officers = getCommitteeOfficers(members);
 
   return (
     <div className="agenda-page bg-white text-slate-800 font-sans shadow-2xl border border-slate-200 overflow-hidden mx-auto print:shadow-none print:border-none" style={{ width: '210mm', minHeight: '297mm' }}>

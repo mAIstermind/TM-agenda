@@ -1,6 +1,7 @@
 import React from 'react';
 import { AgendaSegment } from '../services/gemini';
 import { MeetingDetails, Member } from '../types';
+import { getCommitteeOfficers } from '../services/officers';
 import logoFinal from '../assets/tm-logo-final.png';
 
 interface StitchAgendaProps {
@@ -22,48 +23,8 @@ export const StitchAgenda: React.FC<StitchAgendaProps> = ({
   onEditDetail,
   readOnly = false
 }) => {
-  const roles = [
-    'President', 
-    'VP Education', 
-    'VP Membership', 
-    'VP Public Relations', 
-    'Secretary', 
-    'Treasurer', 
-    'Sergeant at Arms'
-  ];
-  
-  const hasOfficerRole = (memberRoleStr: string, officerRole: string): boolean => {
-    const normalizedMemberRoles = memberRoleStr
-      .toLowerCase()
-      .split(/[\/&+,]|\band\b/)
-      .map(r => r.trim());
-
-    const normOfficer = officerRole.toLowerCase();
-
-    return normalizedMemberRoles.some(r => {
-      if (normOfficer === 'sergeant at arms') {
-        return r === 'sergeant at arms' || r === 'saa';
-      }
-      if (normOfficer === 'vp education') {
-        return r === 'vp education' || r === 'vpe';
-      }
-      if (normOfficer === 'vp membership') {
-        return r === 'vp membership' || r === 'vpm';
-      }
-      if (normOfficer === 'vp public relations') {
-        return r === 'vp public relations' || r === 'vppr' || r === 'vp pr';
-      }
-      return r === normOfficer || r.includes(normOfficer);
-    });
-  };
-
-  const officers = roles.map(role => {
-    const match = members.find(m => hasOfficerRole(m.committeeRole || '', role));
-    return {
-      role,
-      name: match?.name || '---'
-    };
-  });
+  // Officer panel is derived from the member list; no fixed slate, no names in code.
+  const officers = getCommitteeOfficers(members);
 
   return (
     <div className="bg-white shadow-2xl border border-gray-200 font-['Montserrat',sans-serif] mx-auto print:shadow-none print:border-none print:m-0 print-page printable-area flex flex-col h-full" 

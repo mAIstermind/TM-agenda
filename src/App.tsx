@@ -651,7 +651,7 @@ export default function App() {
         wordOfTheDay,
         wordMeaning,
         wordExample
-      });
+      }, members);
       setAgendaDraft(segments);
       const saved = await saveAgendaJSON(enrichedRoster, JSON.stringify(segments));
       if (!saved) alert("Agenda generated, but it was NOT saved to Teable — it will disappear on refresh. Check the connection and save again.");

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { MeetingRole, MeetingDetails } from "../types";
+import { MeetingRole, MeetingDetails, Member } from "../types";
 
 export interface AgendaSegment {
   time: string;
@@ -40,8 +40,31 @@ async function tryProxy(prompt: string, systemInstruction: string, provider: 'op
   throw lastError || new Error("All AI Proxy fallbacks failed");
 }
 
-export async function generateMeetingAgenda(roster: MeetingRole[], details: MeetingDetails & { sessionNum: string, wordOfTheDay: string, wordMeaning: string, wordExample: string, announcements: string }): Promise<AgendaSegment[]> {
+export async function generateMeetingAgenda(roster: MeetingRole[], details: MeetingDetails & { sessionNum: string, wordOfTheDay: string, wordMeaning: string, wordExample: string, announcements: string }, members: Member[] = []): Promise<AgendaSegment[]> {
   const confirmed = roster.filter(r => r.status === 'Confirmed');
+
+  // Committee office holders come from the Members table, never from this file:
+  // these positions change between terms.
+  const roleTokens = (member: Member) =>
+    (member.committeeRole || '')
+      .toLowerCase()
+      .split(/[\/&+,]|\band\b/)
+      .map(r => r.trim())
+      .filter(Boolean);
+
+  const findOfficer = (...patterns: string[]) => {
+    const match = members.find(m => roleTokens(m).some(token => patterns.some(p => token.includes(p))));
+    return match?.name || 'TBD';
+  };
+
+  const committeeLines = members
+    .filter(m => (m.committeeRole || '').trim() && (m.name || '').trim())
+    .map(m => `- ${m.committeeRole!.trim()}: ${m.name!.trim()}`)
+    .join('\n');
+
+  const presidentName = findOfficer('president');
+  const saaName = findOfficer('sergeant at arms', 'saa');
+  const vpeName = findOfficer('vp education', 'vpe', 'vice president education');
   
   const prompt = `
 You are the "Agenda Architect" for Inspiring Speakers PDC.
@@ -53,9 +76,9 @@ Do NOT copy phrases like "DISPLAY DETAILS" or "[Pathway Name]" into the output.
 - If data is missing (empty string), use "---" or "TBD".
 
 **MANDATORY FORMAT:**
-1. SAA Calls Meeting to Order (1 min)
-2. SAA welcomes Club President (2 min)
-3. Club President (Isaac Mancilla) introduces the Toastmaster of the Day (2 min)
+1. SAA Calls Meeting to Order (1 min) - Assign to the Sergeant at Arms in CLUB COMMITTEE
+2. SAA welcomes Club President (2 min) - Assign to the Sergeant at Arms in CLUB COMMITTEE
+3. Club President introduces the Toastmaster of the Day (2 min) - Assign to the Club President in CLUB COMMITTEE
 4. Toastmaster: Self-Introductions (15 min)
 5. Toastmaster Introduces General Evaluator
 6. General Evaluator Introduces Evaluation Team (1 min)
@@ -84,9 +107,20 @@ Do NOT copy phrases like "DISPLAY DETAILS" or "[Pathway Name]" into the output.
 30. Ah-Counter report (2-3 min)
 31. General Evaluator provides report (5 min)
 32. Toastmaster Closure (2-3 min)
-33. VPE confirms roles for next meeting (3 min)
-34. Club President (Isaac Mancilla) announces club business (5 min)
-35. Club President adjourns meeting
+33. VPE confirms roles for next meeting (3 min) - Assign to the VP Education in CLUB COMMITTEE
+34. Club President announces club business (5 min) - Assign to the Club President in CLUB COMMITTEE
+35. Club President adjourns meeting - Assign to the Club President in CLUB COMMITTEE
+
+**CLUB COMMITTEE (current office holders — these change every term; take names from here):**
+${committeeLines || '- (no committee roles recorded in the member list)'}
+
+**COMMITTEE SEGMENT ASSIGNMENT (STRICT):**
+- Assign the SAA segments to ${saaName === 'TBD' ? 'the Sergeant at Arms, or "TBD" if none is listed' : saaName}.
+- Assign the Club President segments to ${presidentName === 'TBD' ? 'the President, or "TBD" if none is listed' : presidentName}.
+- Assign "VPE confirms roles for next meeting" to ${vpeName === 'TBD' ? 'the VP Education, or "TBD" if none is listed' : vpeName}.
+- Keep committee segment text generic (e.g. "Club President announces club business"); put the person's name ONLY in "assignedTo".
+- NEVER write a person's name into a committee segment's "segment" text.
+- NEVER invent a committee holder. If a role is not in CLUB COMMITTEE, use "TBD".
 
 **SPEAKER DETAILS TEMPLATE (Use exactly this in 'details' field):**
 - ONLY use this template for "SPEAKER #1", "SPEAKER #2", and "SPEAKER #3" segments.
@@ -129,7 +163,7 @@ Title: [Data or TBD]"
 
 **PERFECT EXAMPLE OF OUTPUT:**
 - Segment: "1ST SPEECH EVALUATOR REPORT" | Duration: "2-3 min" | Assigned: "Benjamin Cruz"
-- Segment: "SPEAKER #1" | Duration: "4-6 min" | Assigned: "Isaac Mancilla" | Details: "Pathway: Engaging Humor\\nProject: Level 1, Icebreaker\\nTitle: Be a Newbie"
+- Segment: "SPEAKER #1" | Duration: "4-6 min" | Assigned: "Alex Rivera" | Details: "Pathway: Engaging Humor\\nProject: Level 1, Icebreaker\\nTitle: Be a Newbie"
 
 **ROSTER DATA:**
 ${confirmed.map(r => {
