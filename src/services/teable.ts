@@ -263,7 +263,7 @@ export async function updateMeetingRole(recordId: string, name: string | undefin
     if (example !== undefined) fields.Word_Example = example;
 
     const date = extraFields.Date ?? extraFields.date;
-    if (date !== undefined) fields.Date = date;
+    if (date !== undefined) fields.Date = toDateInputValue(date);
 
     const notes = extraFields[META_FIELD] ?? extraFields.assignment_notes;
     if (notes !== undefined) fields[META_FIELD] = notes;
