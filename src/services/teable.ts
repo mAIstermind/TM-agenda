@@ -4,6 +4,7 @@
  */
 
 import { MeetingRole } from '../types';
+import { toDateInputValue } from './dates';
 
 const TABLE_ID = (import.meta as any).env.VITE_TEABLE_TABLE_ID || "tblDuv3Ddyl8DNHojBL";
 const MEMBERS_TABLE_ID = (import.meta as any).env.VITE_TEABLE_MEMBERS_TABLE_ID || "tblDYLMQO3BfzVZftsz";
@@ -136,7 +137,7 @@ export async function fetchMeetingRoster(): Promise<MeetingRole[]> {
         role: f.Role || f.role || 'Unassigned Role',
         name: f.Name || f.name || f["Full Name"] || '',
         status: f.Status || f.status || 'Vacant',
-        date: f.Date || '',
+        date: toDateInputValue(f.Date),
         duration: f.Duration || f.duration || f.Dur || '',
         // Aggressive mapping for Speaker Intros
         intro_duration: f.Intro_Duration || f["Intro Duration"] || f.Intro || '',
@@ -349,6 +350,17 @@ export async function saveMeetingMeta(roster: MeetingRole[], partial: Partial<Me
   return updateMeetingRole(tmod.id, undefined, { [META_FIELD]: serializeMeetingMeta(next) });
 }
 
+/**
+ * Persist only the meeting date. Used by the dashboard autosave so setting the
+ * date sticks without flushing an unsaved theme / word-of-the-day edit.
+ */
+export async function saveMeetingDate(roster: MeetingRole[], date: string): Promise<boolean> {
+  const tmod = roster.find(r => r.role.toLowerCase().includes('toastmaster'));
+  const value = toDateInputValue(date);
+  if (!tmod || !value) return false;
+  return updateMeetingRole(tmod.id, undefined, { Date: value });
+}
+
 export async function updateMeetingDetails(roster: MeetingRole[], details: any): Promise<boolean> {
   const tmod = roster.find(r => r.role.toLowerCase().includes('toastmaster'));
   const gram = roster.find(r => r.role.toLowerCase().includes('grammarian'));
@@ -357,9 +369,10 @@ export async function updateMeetingDetails(roster: MeetingRole[], details: any):
   
   if (tmod) {
     // Theme and Date are real columns; session + announcements go in the envelope.
+    // Teable may hand back a full ISO timestamp; always write the calendar date.
     promises.push(updateMeetingRole(tmod.id, undefined, { 
       Theme: details.theme,
-      Date: details.date
+      Date: toDateInputValue(details.date)
     }));
     promises.push(saveMeetingMeta(roster, {
       session: details.sessionNum ?? '',
@@ -408,5 +421,6 @@ export async function deleteMember(memberId: string): Promise<boolean> {
 }
 
 function getMockRoster(): MeetingRole[] {
-  return [{ id: '1', role: 'Toastmaster of the Day', name: 'David Chen', status: 'Confirmed', date: new Date().toISOString() }];
+  // The offline fallback feeds the same date input, so it must be YYYY-MM-DD too.
+  return [{ id: '1', role: 'Toastmaster of the Day', name: 'David Chen', status: 'Confirmed', date: toDateInputValue(new Date()) }];
 }

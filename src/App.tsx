@@ -41,10 +41,12 @@ import {
   updateMeetingRole,
   updateRoleTitle,
   updateMeetingDetails,
+  saveMeetingDate,
   saveAgendaJSON
 } from './services/teable';
 import { generateMeetingAgenda, editAgendaWithAI, AgendaSegment } from './services/gemini';
 import { MeetingRole, Member } from './types';
+import { toDateInputValue } from './services/dates';
 import { StitchAgenda } from './components/StitchAgenda';
 
 // --- Helper functions ---
@@ -210,7 +212,7 @@ export default function App() {
     detailsSaveTimer.current = window.setTimeout(async () => {
       const details = {
         theme: overrides.theme ?? theme,
-        date: overrides.date ?? meetingDate,
+        date: toDateInputValue(overrides.date ?? meetingDate),
         sessionNum: overrides.sessionNum ?? sessionNum,
         announcements: overrides.announcements ?? announcements,
         word: overrides.word ?? wordOfTheDay,
@@ -229,7 +231,7 @@ export default function App() {
 
   // Persistent Meeting Config
   const [theme, setTheme] = useState(() => localStorage.getItem('tm_theme') || 'Friendship, How to make them happen');
-  const [meetingDate, setMeetingDate] = useState(() => localStorage.getItem('tm_date') || '2026-05-07');
+  const [meetingDate, setMeetingDate] = useState(() => toDateInputValue(localStorage.getItem('tm_date')) || '2026-05-07');
   const [sessionNum, setSessionNum] = useState(() => localStorage.getItem('tm_session_num') || '132');
   const [announcements, setAnnouncements] = useState(() => localStorage.getItem('tm_announcements') || 'We meet every Thursday at 7pm prompt. Please aim to arrive for 6:45pm');
   const [wordOfTheDay, setWordOfTheDay] = useState(() => localStorage.getItem('tm_wotd') || 'Benevolence');
@@ -293,6 +295,27 @@ export default function App() {
   useEffect(() => localStorage.setItem('tm_show_values', String(showValues)), [showValues]);
   useEffect(() => localStorage.setItem('tm_show_announcements', String(showAnnouncements)), [showAnnouncements]);
 
+  // The date is set first and then worked around for the rest of the session.
+  // Persist it the moment it is a complete date so a later refresh in another
+  // tab cannot silently revert it to the previous meeting's date.
+  const dateTouched = React.useRef(false);
+  const lastSavedDate = React.useRef('');
+  useEffect(() => {
+    if (!dateTouched.current || isInitialLoad.current) return;
+    const value = toDateInputValue(meetingDate);
+    if (!value || value === dbDetails.date || value === lastSavedDate.current) return;
+    const timer = window.setTimeout(async () => {
+      const ok = await saveMeetingDate(roster, value);
+      if (ok) {
+        lastSavedDate.current = value;
+        setDbDetails(prev => ({ ...prev, date: value }));
+      } else {
+        console.error('[date] autosave to Teable failed');
+      }
+    }, 700);
+    return () => window.clearTimeout(timer);
+  }, [meetingDate, dbDetails.date, roster]);
+
   useEffect(() => {
     let interval: any;
     if (window.location.hostname.includes('live')) {
@@ -355,7 +378,7 @@ export default function App() {
       
       if (shouldSyncState) {
         if (fetchedDetails.theme) setTheme(fetchedDetails.theme);
-        if (fetchedDetails.date) setMeetingDate(fetchedDetails.date);
+        if (fetchedDetails.date) setMeetingDate(toDateInputValue(fetchedDetails.date));
         if (fetchedDetails.sessionNum) setSessionNum(fetchedDetails.sessionNum);
         if (fetchedDetails.announcements) setAnnouncements(fetchedDetails.announcements);
         if (fetchedDetails.word) setWordOfTheDay(fetchedDetails.word);
@@ -384,7 +407,7 @@ export default function App() {
     try {
       const details = {
         theme,
-        date: meetingDate,
+        date: toDateInputValue(meetingDate),
         sessionNum,
         announcements,
         word: wordOfTheDay,
@@ -619,7 +642,7 @@ export default function App() {
       localStorage.setItem('tm_meaning', wordMeaning);
       localStorage.setItem('tm_example', wordExample);
 
-      const details = { theme, date: meetingDate, sessionNum, announcements, word: wordOfTheDay, meaning: wordMeaning, example: wordExample };
+      const details = { theme, date: toDateInputValue(meetingDate), sessionNum, announcements, word: wordOfTheDay, meaning: wordMeaning, example: wordExample };
       const ok = await updateMeetingDetails(roster, details);
       if (ok) {
         setDbDetails(details);
@@ -643,7 +666,7 @@ export default function App() {
 
       const segments = await generateMeetingAgenda(enrichedRoster, { 
         theme, 
-        date: meetingDate, 
+        date: toDateInputValue(meetingDate), 
         time: "19:00", 
         location: "Aloft Playa", 
         sessionNum, 
@@ -772,7 +795,7 @@ export default function App() {
                             <input 
                               type="date" 
                               value={meetingDate} 
-                              onChange={e => setMeetingDate(e.target.value)} 
+                              onChange={e => { dateTouched.current = true; setMeetingDate(toDateInputValue(e.target.value)); }} 
                               className="font-bold text-slate-450 focus:outline-none bg-transparent text-sm border-none p-0 cursor-pointer"
                             />
                             {meetingDate && (() => {
@@ -970,7 +993,7 @@ export default function App() {
                       }}
                       onEditDetail={(field, val) => {
                         if (field === 'theme') setTheme(val); if (field === 'sessionNum') setSessionNum(val);
-                        if (field === 'date') setMeetingDate(val); if (field === 'announcements') setAnnouncements(val);
+                        if (field === 'date') { dateTouched.current = true; setMeetingDate(toDateInputValue(val)); } if (field === 'announcements') setAnnouncements(val);
                         if (field === 'word') setWordOfTheDay(val); if (field === 'meaning') setWordMeaning(val);
                         if (field === 'example') setWordExample(val);
                         scheduleDetailsSave({ [field]: val });
